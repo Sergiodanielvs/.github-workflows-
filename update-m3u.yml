@@ -1,0 +1,62 @@
+name: Actualizar M3U desde EV.json
+
+on:
+  schedule:
+    - cron: '0 */6 * * *'   # Cada 6 horas
+  workflow_dispatch:        # Permite actualizar manualmente
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Instalar Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Generar M3U
+        run: |
+          python -c '
+import json, base64, requests
+url = "https://raw.githubusercontent.com/yudhiwl/orca-stream/main/data-v1/source/EV.json"
+data = requests.get(url).json()
+
+with open("EV.m3u", "w", encoding="utf-8") as f:
+    f.write("#EXTM3U\n")
+    for ch in data.get("info", []):
+        if not ch.get("is_live") or ch.get("is_live") == "f": continue
+        name = ch.get("name", "Sin nombre")
+        url_stream = ch.get("hls", "")
+        logo = ch.get("image", "")
+        group = ch.get("category", "Events")
+        jenis = ch.get("jenis", "")
+
+        f.write(f\'#EXTINF:-1 tvg-id="" tvg-logo="{logo}" group-title="{group}",{name}\n\')
+
+        if jenis == "dash-clearkey" and url_stream.endswith(".mpd"):
+            # Decodificar clearkey
+            try:
+                license_b64 = ch.get("url_license", "")
+                if license_b64:
+                    license_json = json.loads(base64.b64decode(license_b64).decode())
+                    key_data = license_json["keys"][0]
+                    kid = key_data["kid"]
+                    k = key_data["k"]
+                    f.write("#KODIPROP:inputstream.adaptive.manifest_type=dash\n")
+                    f.write("#KODIPROP:inputstream.adaptive.license_type=clearkey\n")
+                    f.write(f\'#KODIPROP:inputstream.adaptive.license_key={kid}:{k}\n\')
+            except:
+                pass
+
+        f.write(url_stream + "\n\n")
+          '
+
+      - name: Subir cambios
+        run: |
+          git config user.name github-actions
+          git config user.email github-actions@github.com
+          git add EV.m3u
+          git commit -m "Actualización automática EV.m3u" || echo "No hay cambios"
+          git push
